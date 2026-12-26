@@ -134,8 +134,10 @@ try {
     assert.equal(health.capabilities.webUi, true)
   })
   await check('所有管理数据和操作要求登录，OPTIONS 不放行跨域', async () => {
-    for (const route of ['summary', 'stats', 'key']) assert.equal((await request(`/api/management/${route}`, { cookie: '' })).status, 401)
-    for (const route of ['settings', 'key/rotate', 'models/refresh', 'models/test']) {
+    for (const route of ['summary', 'stats', 'key', 'providers', 'combos', 'token-saver', 'local-optimize']) {
+      assert.equal((await request(`/api/management/${route}`, { cookie: '' })).status, 401)
+    }
+    for (const route of ['settings', 'key/rotate', 'models/refresh', 'models/test', 'providers/save', 'providers/remove', 'providers/test', 'providers/discover', 'combos/preview', 'combos/save', 'token-saver', 'local-optimize']) {
       assert.equal((await request(`/api/management/${route}`, { body: {}, cookie: '' })).status, 401)
     }
     const response = await request('/api/management/settings', { cookie: '', method: 'OPTIONS' })
@@ -160,6 +162,10 @@ try {
     assert.equal(summary.automaticRefresh, false)
     assert.equal(summary.networkMode, 'live')
     assert.equal(summary.capabilities.eac, true)
+    assert.equal(summary.capabilities.aggregate, true)
+    assert.equal(summary.capabilities.combos, true)
+    assert.equal(summary.capabilities.tokenSaver, true)
+    assert.equal(summary.capabilities.localOptimize, true)
     assert.ok(!JSON.stringify(summary).includes(key))
     const stats = await (await request('/api/management/stats')).json()
     assert.equal(stats.requests, 0)
@@ -380,6 +386,53 @@ try {
     } finally {
       globalThis.setTimeout = nativeTimeout
     }
+  })
+  await check('聚合渠道、路由降级链、省 Token 与本地应答 API 全链路生效', async () => {
+    // 1. providers
+    const provList = await (await request('/api/management/providers')).json()
+    assert.ok(provList.registry.length >= 70)
+    assert.equal((await request('/api/management/providers/save', { body: { providerId: 'unknown_provider' } })).status, 400)
+    const rawProviderKey = 'sk-standalone-secret-9999'
+    const savedProv = await request('/api/management/providers/save', {
+      body: { providerId: 'open_router', enabled: true, apiKey: rawProviderKey, models: ['test/alpha'] },
+    })
+    assert.equal(savedProv.status, 200)
+    const savedProvJson = await savedProv.json()
+    assert.equal(savedProvJson.configured.providers.open_router.hasKey, true)
+    assert.equal(savedProvJson.configured.providers.open_router.keyHint, '…9999')
+    assert.ok(!JSON.stringify(savedProvJson).includes(rawProviderKey))
+    assert.equal((await request('/api/management/providers/remove', { body: { providerId: 'open_router' } })).status, 200)
+
+    // 2. combos
+    const comboList = await (await request('/api/management/combos')).json()
+    assert.deepEqual(comboList.strategies, ['fallback', 'round-robin'])
+    assert.equal((await request('/api/management/combos/preview', { body: { models: 'bad' } })).status, 400)
+    const preview = await (await request('/api/management/combos/preview', { body: { models: [model] } })).json()
+    assert.ok(preview.capacity === null || Number.isFinite(preview.capacity.contextWindow))
+    const savedCombo = await request('/api/management/combos/save', {
+      body: { combos: [{ name: 'Standalone Chain', models: [model], strategy: 'fallback', stickyLimit: 1, enabled: true }] },
+    })
+    assert.equal(savedCombo.status, 200)
+    assert.equal((await savedCombo.json()).combos[0].id, 'combo:standalone-chain')
+
+    // 3. token-saver
+    assert.equal((await request('/api/management/token-saver', { body: { prompts: { caveman: 'invalid' } } })).status, 400)
+    const ts = await (await request('/api/management/token-saver', { body: { rtk: false, prompts: { caveman: 'lite' } } })).json()
+    assert.equal(ts.rtk, false)
+    assert.equal(ts.prompts.caveman, 'lite')
+
+    // 4. local-optimize wired to /v1/messages (Anthropic wire)
+    const lo = await (await request('/api/management/local-optimize', { body: { enabled: true, quota: true } })).json()
+    assert.equal(lo.enabled, true)
+    assert.equal(lo.quota, true)
+    const beforeLocal = calls
+    const quotaResp = await request('/v1/messages', {
+      cookie: '',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      body: { model, max_tokens: 1, messages: [{ role: 'user', content: 'quota' }] },
+    })
+    assert.equal(quotaResp.status, 200)
+    assert.equal(calls, beforeLocal, 'quota probe should be answered locally without calling upstream')
   })
 } finally {
   await service?.close()

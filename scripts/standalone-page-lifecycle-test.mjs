@@ -32,7 +32,8 @@ const summary = { settings, catalog: [], networkMode: 'fixture' }
 const context = {
   ...react, h: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }), Fragment: 'fragment',
   Sidebar: 'Sidebar', Topbar: 'Topbar', Overview: 'Overview', Connection: 'Connection', ChannelMount: 'ChannelMount', LazyPage: 'LazyPage', LoadingScreen: 'LoadingScreen', LoginScreen: 'LoginScreen', AlertCircle: 'AlertCircle',
-  pageNames: ['overview', 'models', 'usage', 'channels', 'eac', 'settings', 'connection'], API: '/api/management',
+  pageNames: ['overview', 'models', 'usage', 'channels', 'providers', 'routing', 'eac', 'settings', 'connection'], API: '/api/management',
+  tr: (_lang, key) => key, resolveLang: () => 'zh', useLang: () => ({ lang: 'zh', setLang() {}, t: key => key }),
   messageOf: error => error.message, AbortSignal, URLSearchParams, location: { hash: '' }, history: {},
   window: { scrollTo() {}, addEventListener() {}, removeEventListener() {}, setInterval() { return 1 }, clearInterval() {} },
   document: { hidden: false }, navigator: { clipboard: { writeText: async () => {} } },
@@ -48,6 +49,10 @@ let tree = render()
 const host = () => all(tree).find(node => node.type === 'Sidebar').props.host
 host().navigate('settings'); tree = render()
 assert.ok(all(tree).some(node => node.type === 'LazyPage' && node.props.name === 'settings'))
+host().navigate('providers'); tree = render()
+assert.ok(all(tree).some(node => node.type === 'LazyPage' && node.props.name === 'providers' && node.props.active === true))
+host().navigate('routing'); tree = render()
+assert.ok(all(tree).some(node => node.type === 'LazyPage' && node.props.name === 'routing' && node.props.active === true))
 host().navigate('models'); tree = render()
 assert.ok(all(tree).some(node => node.type === 'LazyPage' && node.props.name === 'settings' && node.props.active === false), '切页后保留设置组件及草稿，但停止非活动页面任务')
 assert.ok(all(tree).some(node => node.type === 'LazyPage' && node.props.name === 'models' && node.props.active === true))

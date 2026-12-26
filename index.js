@@ -50,12 +50,10 @@ import { selfReload, watchPackage, isReloading } from './src/reload.js'
 import { createPushHub } from './src/push.js'
 import { rejectionFor, isLoopbackHost, connectionAdmissionView } from './src/trust.js'
 import { resolveAttributionUserAgent } from './adapter/kernel.js'
-import { buildAggregateCatalog, fetchProviderModels, isAggregateEntry, testProvider } from './src/aggregate.js'
-import { buildComboCatalog, isComboEntry, normalizeCombos, pruneRotation } from './src/combos.js'
-import { getProvider, listProviders } from './src/providers/index.js'
-import { addSavings, describeSavingsTotal, emptySavings, saverConfig, savingsPercent } from './src/token-saver/index.js'
-import { CAVEMAN_LEVELS, PONYTAIL_LEVELS } from './src/token-saver/prompts.js'
-import { OPTIMIZATIONS } from './src/local-optimize.js'
+import { isAggregateEntry } from './src/aggregate.js'
+import { isComboEntry, normalizeCombos } from './src/combos.js'
+import { getProvider } from './src/providers/index.js'
+import { createSettingsSurface, optimizeConfig, publicAggregate, publicCombo, publicLocalOptimize, publicTokenSaver } from './src/settings-surface.js'
 import { createModelRuntime, createRuntimeStores } from './src/core/runtime.js'
 
 export { fromOpenAiMessages } from './src/core/completion.js'
@@ -1049,159 +1047,8 @@ export function apply(ctx, config) {
     pool: fetchPoolSnapshot,
     eacAuth,
     picks,
-    // ── the aggregate lane's settings surface ────────────────────────────────
-    // The registry is static data; the configured half is the settings file with
-    // every key masked. Writing one provider rebuilds the catalog and re-emits
-    // the topology, because a provider the picker cannot see is a provider the
-    // user cannot use, and the picker is driven by `llm/adapters-updated`.
-    providers: {
-      registry: publicProviderRegistry,
-      configured: () => publicAggregate(settings.get().aggregate),
-      save: async patch => {
-        if (patch === null || typeof patch !== 'object') throw httpError(400, 'the request body must be a JSON object')
-        const id = String(patch.providerId ?? '').trim()
-        const provider = getProvider(id)
-        if (provider === null) throw httpError(400, `unknown provider "${id}"`)
-        const section = settings.get().aggregate ?? {}
-        const providers = { ...(section.providers ?? {}) }
-        const previous = providers[id] ?? {}
-        const next = { ...previous, addedAt: Number.isFinite(previous.addedAt) && previous.addedAt > 0 ? previous.addedAt : Date.now() }
-        if (patch.enabled !== undefined) next.enabled = patch.enabled === true
-        // An absent field keeps the stored value; an empty string clears it. That
-        // is the difference between "the page did not touch the key" and "the user
-        // emptied the box", and conflating them silently kept a key the user
-        // believed they had removed.
-        if (typeof patch.apiKey === 'string') next.apiKey = patch.apiKey.trim().slice(0, 512)
-        if (typeof patch.baseUrl === 'string') {
-          const url = patch.baseUrl.trim()
-          if (url !== '' && !/^https?:\/\//i.test(url)) throw httpError(400, 'baseUrl must be an http(s) URL')
-          next.baseUrl = url.slice(0, 512)
-        }
-        if (Array.isArray(patch.models)) next.models = patch.models.map(value => String(value ?? '').trim()).filter(value => value !== '').slice(0, 300)
-        providers[id] = next
-        settings.update({ aggregate: { ...section, providers } })
-        settings.flush()
-        syncAggregateCatalog()
-        return publicAggregate(settings.get().aggregate)
-      },
-      remove: async id => {
-        const section = settings.get().aggregate ?? {}
-        const providers = { ...(section.providers ?? {}) }
-        delete providers[String(id ?? '').trim()]
-        settings.update({ aggregate: { ...section, providers } })
-        settings.flush()
-        syncAggregateCatalog()
-        return publicAggregate(settings.get().aggregate)
-      },
-      test: async id => {
-        const providerId = String(id ?? '').trim()
-        if (getProvider(providerId) === null) throw httpError(400, `unknown provider "${providerId}"`)
-        const result = await testProvider(settings.get().aggregate ?? {}, providerId)
-        // The verdict is persisted so the page can show "verified 3 minutes ago"
-        // without spending a probe on every mount. It is a reading, not a
-        // credential, so it rides the public section as-is.
-        const section = settings.get().aggregate ?? {}
-        const providers = { ...(section.providers ?? {}) }
-        if (providers[providerId] !== undefined) {
-          providers[providerId] = { ...providers[providerId], lastTest: { at: Date.now(), ok: result.ok === true, status: result.status ?? 0, message: String(result.message ?? '').slice(0, 300) } }
-          settings.update({ aggregate: { ...section, providers } })
-          settings.flush()
-        }
-        return result
-      },
-      discover: async id => {
-        const providerId = String(id ?? '').trim()
-        if (getProvider(providerId) === null) throw httpError(400, `unknown provider "${providerId}"`)
-        const ids = await fetchProviderModels(settings.get().aggregate ?? {}, providerId)
-        if (ids === null) return { models: null, note: 'this provider declares no model listing' }
-        const section = settings.get().aggregate ?? {}
-        const providers = { ...(section.providers ?? {}) }
-        if (providers[providerId] !== undefined) {
-          providers[providerId] = { ...providers[providerId], discovered: ids.slice(0, 300) }
-          settings.update({ aggregate: { ...section, providers } })
-          settings.flush()
-          syncAggregateCatalog()
-        }
-        return { models: ids }
-      },
-    },
-    // ── fallback chains ─────────────────────────────────────────────────────
-    combos: {
-      list: () => ({
-        combos: normalizeCombos(settings.get().combos),
-        // Every id a chain may reference, with the display name the picker uses —
-        // the editor offers a searchable list instead of a free-text field, so a
-        // typo cannot become a chain link that silently never resolves.
-        models: state().catalog.map(entry => ({
-          id: entry.id, name: entry.name, channel: entry.channel ?? 'free', vision: entry.vision === true,
-          contextWindow: entry.contextWindow, maxOutput: entry.maxOutput,
-        })),
-        usable: state().catalog.filter(isComboEntry).map(publicCombo),
-        strategies: ['fallback', 'round-robin'],
-      }),
-      preview: patch => {
-        if (patch === null || typeof patch !== 'object' || !Array.isArray(patch.models)
-          || patch.models.length > 1000 || patch.models.some(id => typeof id !== 'string' || id.length > 300)) {
-          throw httpError(400, 'models must be an array of model ids')
-        }
-        const entries = buildComboCatalog(normalizeCombos([{ name: 'preview', models: patch.models }]), state().catalog)
-        return { capacity: entries.length ? publicCombo(entries[0]) : null }
-      },
-      save: async patch => {
-        if (patch === null || typeof patch !== 'object') throw httpError(400, 'the request body must be a JSON object')
-        const rows = normalizeCombos(patch.combos)
-        // Stored as entered. Links that name nothing right now are kept on purpose:
-        // a chain that reaches an EAC model is still correct on a day the lane is
-        // closed, and dropping the link would quietly rewrite the user's chain.
-        settings.update({ combos: rows })
-        settings.flush()
-        const catalog = syncAggregateCatalog()
-        return { combos: rows, usable: catalog.filter(isComboEntry).map(publicCombo) }
-      },
-    },
-    // ── token savers ────────────────────────────────────────────────────────
-    tokenSaver: {
-      get: () => ({ ...publicTokenSaver(settings.get().tokenSaver), savings: buildStats(stats.get(), state().catalog).savings }),
-      set: async patch => {
-        if (patch === null || typeof patch !== 'object') throw httpError(400, 'the request body must be a JSON object')
-        const current = settings.get().tokenSaver ?? {}
-        const prompts = { ...(current.prompts ?? {}) }
-        if (patch.prompts !== null && typeof patch.prompts === 'object') {
-          if (patch.prompts.caveman !== undefined) {
-            const level = String(patch.prompts.caveman)
-            if (!CAVEMAN_LEVELS.includes(level)) throw httpError(400, `caveman level must be one of ${CAVEMAN_LEVELS.join(', ')}`)
-            prompts.caveman = level
-          }
-          if (patch.prompts.ponytail !== undefined) {
-            const level = String(patch.prompts.ponytail)
-            if (!PONYTAIL_LEVELS.includes(level)) throw httpError(400, `ponytail level must be one of ${PONYTAIL_LEVELS.join(', ')}`)
-            prompts.ponytail = level
-          }
-        }
-        settings.update({ tokenSaver: {
-          ...current,
-          prompts,
-          ...patch.enabled === undefined ? {} : { enabled: patch.enabled === true },
-          ...patch.rtk === undefined ? {} : { rtk: patch.rtk === true },
-        } })
-        settings.flush()
-        return publicTokenSaver(settings.get().tokenSaver)
-      },
-    },
-    // ── the five local answers ──────────────────────────────────────────────
-    localOptimize: {
-      get: () => publicLocalOptimize(settings.get().localOptimize),
-      set: async patch => {
-        if (patch === null || typeof patch !== 'object') throw httpError(400, 'the request body must be a JSON object')
-        const current = settings.get().localOptimize ?? {}
-        const next = { ...current }
-        if (patch.enabled !== undefined) next.enabled = patch.enabled === true
-        for (const kind of OPTIMIZATION_KINDS) if (patch[kind] !== undefined) next[kind] = patch[kind] === true
-        settings.update({ localOptimize: next })
-        settings.flush()
-        return publicLocalOptimize(settings.get().localOptimize)
-      },
-    },
+    // ── shared settings surface (aggregate providers / combos / token saver / local optimize) ──
+    ...createSettingsSurface({ settings, stats, state, syncAggregateCatalog, makeError: httpError }),
     // Connection recipes for the local gateway, generated from the live port and
     // key so the page never shows a stale address after a port fallback.
     clients: () => clientSnippets({
@@ -2043,95 +1890,6 @@ async function readJson(req) {
  * list would otherwise reach a `<select>` with no matching option and render as
  * "off" while the pipeline was still using something else.
  */
-function publicTokenSaver(section) {
-  const config = saverConfig({ tokenSaver: section })
-  return {
-    enabled: config.enabled,
-    rtk: config.rtk,
-    prompts: { caveman: config.caveman, ponytail: config.ponytail },
-    cavemanLevels: CAVEMAN_LEVELS,
-    ponytailLevels: PONYTAIL_LEVELS,
-  }
-}
-
-/**
- * The aggregate section with every key replaced by a fingerprint.
- *
- * A provider key is a bearer credential for somebody else's account — the one
- * thing in this document that must never be echoed. It stays in the 0600
- * settings file; `hasKey` plus the last four characters are all the panel needs
- * to tell "configured" from "not configured" and to let a user recognise which
- * key is stored. The value itself is served only to the page that set it, and
- * only as a mask.
- */
-function publicAggregate(section) {
-  const providers = section?.providers ?? {}
-  const out = {}
-  for (const [id, value] of Object.entries(providers)) {
-    if (value === null || typeof value !== 'object') continue
-    const key = typeof value.apiKey === 'string' ? value.apiKey : ''
-    out[id] = {
-      enabled: value.enabled !== false,
-      hasKey: key !== '',
-      keyHint: key === '' ? '' : `…${key.slice(-4)}`,
-      baseUrl: typeof value.baseUrl === 'string' ? value.baseUrl : '',
-      models: Array.isArray(value.models) ? value.models : [],
-      discovered: Array.isArray(value.discovered) ? value.discovered : [],
-      addedAt: Number.isFinite(value.addedAt) ? value.addedAt : 0,
-      lastTest: value.lastTest ?? null,
-    }
-  }
-  return { enabled: section?.enabled !== false, providers: out }
-}
-
-/** The provider registry, compact enough for one settings page to hold. */
-function publicProviderRegistry() {
-  return listProviders().map(provider => ({
-    id: provider.id,
-    name: provider.name,
-    category: provider.category,
-    authKind: provider.auth?.kind ?? 'apiKey',
-    credentialUrl: provider.auth?.url ?? '',
-    baseUrl: provider.baseUrl ?? '',
-    baseUrlOverrideEnv: provider.baseUrlOverrideEnv ?? '',
-    format: provider.format,
-    website: provider.website ?? '',
-    notes: provider.notes ?? '',
-    local: provider.local === true,
-    modelCount: Array.isArray(provider.models) ? provider.models.length : 0,
-    models: (Array.isArray(provider.models) ? provider.models : []).map(model => ({
-      id: model.id,
-      name: model.name ?? model.id,
-      contextWindow: model.contextWindow ?? null,
-      vision: model.vision === true,
-      reasoning: model.reasoning === true,
-    })),
-  }))
-}
-
-/** The five local answers, in evaluation order. */
-const OPTIMIZATION_KINDS = OPTIMIZATIONS
-
-/**
- * The local-optimization switches as the browser may see them.
- *
- * Each kind is reported individually even when the section is off, because the
- * page shows five separate switches: a master switch that silently blanked them
- * would look like the per-kind values had been lost.
- */
-function publicLocalOptimize(section) {
-  const config = section ?? {}
-  const out = { enabled: config.enabled !== false }
-  for (const kind of OPTIMIZATION_KINDS) out[kind] = config[kind] !== false
-  return out
-}
-
-/** The switches in the shape `tryOptimizations` wants. */
-function optimizeConfig(section) {
-  const publicView = publicLocalOptimize(section)
-  return publicView.enabled === true ? publicView : null
-}
-
 /**
  * Connection recipes for the local gateway.
  *
@@ -2235,13 +1993,6 @@ function clientSnippets({ forward, key, lanKey, models }) {
     key: shownKey,
     models,
     snippets,
-  }
-}
-
-function publicCombo(entry) {
-  return {
-    id: entry.id, name: entry.name, models: entry.combo,
-    contextWindow: entry.contextWindow, maxOutput: entry.maxOutput, vision: entry.vision === true,
   }
 }
 

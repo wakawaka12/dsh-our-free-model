@@ -1,4 +1,5 @@
-export type Page = 'overview' | 'models' | 'usage' | 'channels' | 'eac' | 'settings' | 'connection'
+export type Page = 'overview' | 'models' | 'usage' | 'channels' | 'providers' | 'routing' | 'eac' | 'settings' | 'connection'
+export type Lang = 'zh' | 'en'
 export interface Model {
   id: string
   name: string
@@ -25,6 +26,73 @@ export interface ServiceSettings {
   probeIntervalMinutes: number
   defaultMaxTokens: number
 }
+export interface ProviderRegistryItem {
+  id: string
+  name: string
+  category: string
+  authKind: string
+  credentialUrl: string
+  baseUrl: string
+  baseUrlOverrideEnv: string
+  format: string
+  website: string
+  notes: string
+  local: boolean
+  modelCount: number
+  models: { id: string; name: string; contextWindow: number | null; vision: boolean; reasoning: boolean }[]
+}
+export interface ProviderConfiguredItem {
+  enabled: boolean
+  hasKey: boolean
+  keyHint: string
+  baseUrl: string
+  models: string[]
+  discovered: string[]
+  addedAt: number
+  lastTest: { at: number; ok: boolean; status: number; message: string } | null
+}
+export interface AggregateConfigured {
+  enabled: boolean
+  providers: Record<string, ProviderConfiguredItem>
+}
+export interface ComboItem {
+  id?: string
+  name: string
+  models: string[]
+  strategy?: 'fallback' | 'round-robin'
+  stickyLimit?: number
+  enabled?: boolean
+}
+export interface ComboUsableItem {
+  id: string
+  name: string
+  models: string[]
+  contextWindow: number
+  maxOutput: number
+  vision: boolean
+}
+export interface ComboListResponse {
+  combos: ComboItem[]
+  models: { id: string; name: string; channel: string; vision: boolean; contextWindow?: number; maxOutput?: number }[]
+  usable: ComboUsableItem[]
+  strategies: string[]
+}
+export interface TokenSaverState {
+  enabled: boolean
+  rtk: boolean
+  prompts: { caveman: string; ponytail: string }
+  cavemanLevels: string[]
+  ponytailLevels: string[]
+  savings?: { bytesBefore: number; bytesAfter: number; saved: number; blocks: number; calls: number; promptCalls?: number }
+}
+export interface LocalOptimizeState {
+  enabled: boolean
+  quota: boolean
+  prefix: boolean
+  title: boolean
+  suggestion: boolean
+  filepath: boolean
+}
 export interface Summary {
   version: string
   baseUrl: string
@@ -33,6 +101,10 @@ export interface Summary {
   automaticRefresh: boolean
   catalogSyncedAt: number
   settings: ServiceSettings
+  aggregate?: AggregateConfigured
+  combos?: { list: ComboItem[]; usable: ComboUsableItem[] }
+  tokenSaver?: TokenSaverState
+  localOptimize?: LocalOptimizeState
   channels: { state: string; error?: string }
   eacAuth?: { local?: boolean; authorized?: boolean; login?: string }
   catalog: Model[]
@@ -76,4 +148,5 @@ export interface Host {
   testModel(model: string, signal: AbortSignal): Promise<ModelTestResult>
   refreshModels(probe: boolean, signal: AbortSignal): Promise<void>
   saveSettings(settings: Partial<ServiceSettings>): Promise<ServiceSettings>
+  request<T = any>(path: string, body?: unknown, timeoutMs?: number, signal?: AbortSignal): Promise<T>
 }

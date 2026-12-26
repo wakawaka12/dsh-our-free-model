@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { buildStats } from '../../src/core/stats.js'
+import { isComboEntry, normalizeCombos } from '../../src/combos.js'
+import { createSettingsSurface, publicCombo } from '../../src/settings-surface.js'
 import { generateKey } from '../../src/forward.js'
 import { structuralRejection } from '../../src/trust.js'
 import { openLoginTerminal } from './login-terminal.mjs'
@@ -82,6 +84,13 @@ export function managementSettings(value) {
 
 /** 管理读写要求鉴权；登录恢复仅允许同源页面触发固定本机动作。 */
 export function createManagement({ stores, runtime, channels, eac, info, onSettingsChanged, loginTerminal = openLoginTerminal }) {
+  const surface = createSettingsSurface({
+    settings: stores.settings,
+    stats: stores.stats,
+    state: () => runtime.state(),
+    syncAggregateCatalog: () => runtime.syncAggregateCatalog(),
+    makeError: fail,
+  })
   let bootstrap = { token: crypto.randomBytes(32).toString('base64url'), until: Date.now() + BOOTSTRAP_MS }
   const sessions = new Map()
   let cookieName
@@ -141,6 +150,13 @@ export function createManagement({ stores, runtime, channels, eac, info, onSetti
       channels: channels?.state(),
       eacAuth: eac?.cached(),
       settings: managementSettings(stores.settings.get()),
+      aggregate: surface.providers.configured(),
+      combos: {
+        list: normalizeCombos(stores.settings.get().combos),
+        usable: runtime.state().catalog.filter(isComboEntry).map(publicCombo),
+      },
+      tokenSaver: surface.tokenSaver.get(),
+      localOptimize: surface.localOptimize.get(),
       catalogSyncedAt: stores.settings.get().catalogSyncedAt ?? 0,
       probedAt: available.at ?? 0,
       catalog: state.catalog.map(entry => ({
@@ -200,6 +216,35 @@ export function createManagement({ stores, runtime, channels, eac, info, onSetti
       json(res, 200, summary())
     } else if (method === 'GET' && pathname === `${PREFIX}/stats`) {
       json(res, 200, buildStats(stores.stats.get(), runtime.catalog))
+    } else if (method === 'GET' && pathname === `${PREFIX}/providers`) {
+      json(res, 200, { registry: surface.providers.registry(), configured: surface.providers.configured() })
+    } else if (method === 'POST' && pathname === `${PREFIX}/providers/save`) {
+      const configured = await surface.providers.save(await readBody(req, 64 * 1024))
+      json(res, 200, { configured })
+    } else if (method === 'POST' && pathname === `${PREFIX}/providers/remove`) {
+      const body = await readBody(req)
+      const configured = await surface.providers.remove(body.providerId)
+      json(res, 200, { configured })
+    } else if (method === 'POST' && pathname === `${PREFIX}/providers/test`) {
+      const body = await readBody(req)
+      json(res, 200, await surface.providers.test(body.providerId))
+    } else if (method === 'POST' && pathname === `${PREFIX}/providers/discover`) {
+      const body = await readBody(req)
+      json(res, 200, await surface.providers.discover(body.providerId))
+    } else if (method === 'GET' && pathname === `${PREFIX}/combos`) {
+      json(res, 200, surface.combos.list())
+    } else if (method === 'POST' && pathname === `${PREFIX}/combos/preview`) {
+      json(res, 200, surface.combos.preview(await readBody(req, 64 * 1024)))
+    } else if (method === 'POST' && pathname === `${PREFIX}/combos/save`) {
+      json(res, 200, await surface.combos.save(await readBody(req, 64 * 1024)))
+    } else if (method === 'GET' && pathname === `${PREFIX}/token-saver`) {
+      json(res, 200, surface.tokenSaver.get())
+    } else if (method === 'POST' && pathname === `${PREFIX}/token-saver`) {
+      json(res, 200, await surface.tokenSaver.set(await readBody(req)))
+    } else if (method === 'GET' && pathname === `${PREFIX}/local-optimize`) {
+      json(res, 200, surface.localOptimize.get())
+    } else if (method === 'POST' && pathname === `${PREFIX}/local-optimize`) {
+      json(res, 200, await surface.localOptimize.set(await readBody(req)))
     } else if (method === 'POST' && pathname === `${PREFIX}/channels/rpc` && channels) {
       // 渠道备份导入包含多账号凭据，仍限制总大小，但不能套设置表单的 16KB。
       const body = await readBody(req, 8 * 1024 * 1024)

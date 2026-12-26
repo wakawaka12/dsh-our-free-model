@@ -17,6 +17,7 @@ function operation(host) {
   const activeRef = { current: true }
   const context = {
     host, pending, activeRef, AbortController, Error,
+    t: (key, vars) => vars ? `${key}:${JSON.stringify(vars)}` : key,
     setTest: value => { state.test = typeof value === 'function' ? value(state.test) : value },
     setOperation: value => { state.operation = value },
     setError: value => { state.error = value },

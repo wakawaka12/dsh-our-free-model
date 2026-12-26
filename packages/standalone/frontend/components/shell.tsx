@@ -1,22 +1,25 @@
-import { Activity, Boxes, Cable, ChevronRight, Handshake, LayoutDashboard, LogOut, Moon, Network, Settings2, ShieldCheck, Sun } from 'lucide-react'
+import { Activity, Boxes, Cable, ChevronRight, Handshake, Languages, LayoutDashboard, Layers, LogOut, Moon, Network, Settings2, ShieldCheck, Sun, Waypoints } from 'lucide-react'
 import { useState } from 'react'
 import { flushSync } from 'react-dom'
 import brandMark from '../../../../icon.svg?inline'
+import { useLang } from '../i18n.mjs'
 import { Badge, Button } from './ui'
 import type { Host, Page, Summary } from '../types'
 
 const navigation = [
-  { label: '工作空间', items: [
-    { id: 'overview', name: '概览', icon: LayoutDashboard },
-    { id: 'models', name: '模型清单', icon: Boxes },
-    { id: 'usage', name: '用量统计', icon: Activity },
+  { labelKey: 'app.navGroupWorkspace', items: [
+    { id: 'overview', nameKey: 'page.overview', icon: LayoutDashboard },
+    { id: 'models', nameKey: 'page.models', icon: Boxes },
+    { id: 'usage', nameKey: 'page.usage', icon: Activity },
   ] },
-  { label: '渠道与连接', items: [
-    { id: 'channels', name: '免费账号渠道', icon: Network },
-    { id: 'eac', name: 'EAC 协付渠道', icon: Handshake },
-    { id: 'connection', name: 'API 接入', icon: Cable },
+  { labelKey: 'app.navGroupChannels', items: [
+    { id: 'channels', nameKey: 'page.channels', icon: Network },
+    { id: 'providers', nameKey: 'page.providers', icon: Layers },
+    { id: 'routing', nameKey: 'page.routing', icon: Waypoints },
+    { id: 'eac', nameKey: 'page.eac', icon: Handshake },
+    { id: 'connection', nameKey: 'page.connection', icon: Cable },
   ] },
-  { label: '管理', items: [{ id: 'settings', name: '服务设置', icon: Settings2 }] },
+  { labelKey: 'app.navGroupManage', items: [{ id: 'settings', nameKey: 'page.settings', icon: Settings2 }] },
 ] as const
 
 type Origin = { x: number; y: number }
@@ -30,16 +33,13 @@ function useTheme() {
   }
   const toggle = (origin?: Origin) => {
     const next = theme === 'dark' ? 'light' : 'dark'
-    // 没有 View Transition、或用户要求减少动效时直接切换，不做扩散。
     if (!origin || typeof document.startViewTransition !== 'function'
       || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { apply(next); return }
     const root = document.documentElement
-    // 半径取按钮中心到视口最远角的距离，保证圆盘一定盖满整屏。
     const radius = Math.hypot(Math.max(origin.x, window.innerWidth - origin.x), Math.max(origin.y, window.innerHeight - origin.y))
     root.style.setProperty('--theme-reveal-x', `${origin.x}px`)
     root.style.setProperty('--theme-reveal-y', `${origin.y}px`)
     root.style.setProperty('--theme-reveal-r', `${radius}px`)
-    // 扩散期间关掉 300ms 的底色过渡，否则"新主题"快照会抓到过渡中间色。
     root.classList.add('theme-transitioning')
     const transition = document.startViewTransition(() => { flushSync(() => apply(next)) })
     const finish = () => {
@@ -55,8 +55,9 @@ function useTheme() {
 
 export function ThemeToggle() {
   const { theme, toggle } = useTheme()
-  const label = theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'
-  return <Button variant="ghost" className="theme-toggle" aria-label={label} title={theme === 'dark' ? '浅色' : '深色'}
+  const { t } = useLang()
+  const label = theme === 'dark' ? t('app.themeToLight') : t('app.themeToDark')
+  return <Button variant="ghost" className="theme-toggle" aria-label={label} title={theme === 'dark' ? t('app.themeLight') : t('app.themeDark')}
     onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); toggle({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }) }}>
     <span className="theme-toggle-track" data-theme={theme}>
       <span className="theme-toggle-icon theme-toggle-sun" aria-hidden="true"><Sun size={16} /></span>
@@ -65,35 +66,47 @@ export function ThemeToggle() {
   </Button>
 }
 
+export function LangToggle() {
+  const { lang, setLang, t } = useLang()
+  return <Button variant="ghost" aria-label={t('app.langToggle')} title={t('app.langToggle')}
+    onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}>
+    <Languages size={15} />
+    <span style={{ fontSize: '11px', marginLeft: '2px' }}>{t('app.langLabel')}</span>
+  </Button>
+}
+
 export const pageNames: Record<Page, string> = {
-  overview: '概览', models: '模型清单', usage: '用量统计', channels: '免费账号渠道',
-  eac: 'EAC 协付渠道', settings: '服务设置', connection: 'API 接入',
+  overview: 'page.overview', models: 'page.models', usage: 'page.usage', channels: 'page.channels',
+  providers: 'page.providers', routing: 'page.routing',
+  eac: 'page.eac', settings: 'page.settings', connection: 'page.connection',
 }
 
 export function Sidebar({ page, summary, host }: { page: Page; summary?: Summary; host: Host }) {
+  const { t } = useLang()
   return <>
-    <a className="console-brand" href="/" aria-label="Our Free Model 首页">
+    <a className="console-brand" href="/" aria-label={t('app.homeAria')}>
       <img className="console-mark" src={brandMark} alt="" width={34} height={36} />
-      <span>Our Free Model<small>本地模型工作台</small></span>
+      <span>Our Free Model<small>{t('app.brandSub')}</small></span>
     </a>
     <div className="workspace-switch"><span className="workspace-avatar"><ShieldCheck size={17} /></span>
-      <span>个人工作空间<small>独立本地服务</small></span><Badge>本机</Badge>
+      <span>{t('app.workspace')}<small>{t('app.workspaceSub')}</small></span><Badge>{t('app.localBadge')}</Badge>
     </div>
-    <nav className="console-nav" aria-label="管理导航">{navigation.map(group => <div className="nav-group" key={group.label}>
-      <span className="nav-group-label">{group.label}</span>
+    <nav className="console-nav" aria-label={t('app.navAria')}>{navigation.map(group => <div className="nav-group" key={group.labelKey}>
+      <span className="nav-group-label">{t(group.labelKey)}</span>
       {group.items.map(item => <button key={item.id} className={`console-nav-item ${page === item.id ? 'selected' : ''}`}
         aria-current={page === item.id ? 'page' : undefined} onClick={() => host.navigate(item.id)}>
         <span className="console-nav-indicator" aria-hidden="true" />
-        <item.icon size={18} strokeWidth={1.7} /><span>{item.name}</span>
+        <item.icon size={18} strokeWidth={1.7} /><span>{t(item.nameKey)}</span>
         {item.id === 'models' && <span className="count-badge">{summary?.catalog.length ?? '—'}</span>}
       </button>)}
     </div>)}</nav>
-    <div className="sidebar-support"><ShieldCheck size={17} /><div><strong>独立本地存储</strong><p>本机运行 / 仅监听回环地址</p></div></div>
-    <div className="console-sidebar-footer"><div><span className="status-dot" />本地服务在线<small>v{summary?.version ?? '—'}</small></div>
-      <ThemeToggle /><Button variant="ghost" aria-label="退出管理" title="退出管理" onClick={() => { void host.logout().catch(host.error) }}><LogOut size={16} /></Button></div>
+    <div className="sidebar-support"><ShieldCheck size={17} /><div><strong>{t('app.storageTitle')}</strong><p>{t('app.storageDesc')}</p></div></div>
+    <div className="console-sidebar-footer"><div><span className="status-dot" />{t('app.online')}<small>v{summary?.version ?? '—'}</small></div>
+      <LangToggle /><ThemeToggle /><Button variant="ghost" aria-label={t('app.logout')} title={t('app.logout')} onClick={() => { void host.logout().catch(host.error) }}><LogOut size={16} /></Button></div>
   </>
 }
 export function Topbar({ page, summary }: { page: Page; summary?: Summary }) {
-  return <><div className="console-breadcrumb"><span>工作空间</span><ChevronRight size={14} /><strong key={page} className="console-breadcrumb-current">{pageNames[page]}</strong></div>
-    <div className="console-topbar-status"><span className="status-dot" /><span>{summary?.settings.enabled === false ? '推理已暂停' : '本地服务'}</span><span className="topbar-divider" /><span>LOCAL</span></div></>
+  const { t } = useLang()
+  return <><div className="console-breadcrumb"><span>{t('app.breadcrumbRoot')}</span><ChevronRight size={14} /><strong key={page} className="console-breadcrumb-current">{t(pageNames[page])}</strong></div>
+    <div className="console-topbar-status"><span className="status-dot" /><span>{summary?.settings.enabled === false ? t('app.paused') : t('app.localStatus')}</span><span className="topbar-divider" /><span>LOCAL</span></div></>
 }

@@ -2,28 +2,35 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual'
 import { Boxes, Check, CircleAlert, CircleCheck, Copy, Eye, EyeOff, LoaderCircle, Play, RefreshCw, Search, SlidersHorizontal, Square, X } from 'lucide-react'
 import { providers } from 'ofm-provider-list'
+import { useLang } from './i18n.mjs'
 import { Badge, Button, Input } from './components/ui'
 import { filterModels } from './models-data.mjs'
 import { visibilityCopy } from './visibility-data.mjs'
 import type { Host, Model, ModelTestResult, ServiceSettings, Summary } from './types'
 import './models.css'
 
-const availabilityNames: Record<string, string> = {
-  available: '已探测可用', listed: '清单已收录', unknown: '未探测',
-  unavailable: '不可用', throttled: '限流中', 'region-blocked': '地区受限',
-}
-const sourceNames: Record<string, string> = { anonymous: '匿名模型', kilo: 'Kilo 免费池', eac: 'EAC 协付' }
-const channelName = (id: string) => sourceNames[id]
-  ?? providers.find(provider => provider.id === id)?.name ?? id
-const number = (value: number) => new Intl.NumberFormat('zh-CN').format(value)
-const capacity = (value?: number) => value && Number.isFinite(value) && value > 0
-  ? value >= 1000 ? `${Number((value / 1000).toFixed(1))}K` : number(value) : '未知'
+const formatLocale = (lang: string) => lang === 'en' ? 'en-US' : 'zh-CN'
 const initialFilters = { search: '', channel: 'all', capability: 'all', availability: 'all', access: 'all' }
 type Operation = 'refresh' | 'probe' | 'test'
 type TestState = { model: Model; state: 'pending' | 'success' | 'error' | 'cancelled'; result?: ModelTestResult; error?: string }
 
 export function Models({ summary, host, active }: { summary: Summary; host: Host; active: boolean }) {
-  const visibility = visibilityCopy(document.documentElement.lang)
+  const { lang, t } = useLang()
+  const visibility = visibilityCopy(lang)
+  const number = (value: number) => new Intl.NumberFormat(formatLocale(lang)).format(value)
+  const capacity = (value?: number) => value && Number.isFinite(value) && value > 0
+    ? value >= 1000 ? `${Number((value / 1000).toFixed(1))}K` : number(value) : t('md.unknown')
+  const availabilityNames: Record<string, string> = {
+    available: t('md.availAvailable'), listed: t('md.availListed'), unknown: t('md.availUnknown'),
+    unavailable: t('md.availUnavailable'), throttled: t('md.availThrottled'), 'region-blocked': t('md.availRegionBlocked'),
+  }
+  const sourceNames: Record<string, string> = {
+    anonymous: t('md.srcAnonymous'), kilo: t('md.srcKilo'), eac: t('md.srcEac'),
+    aggregate: t('md.srcAggregate'), combo: t('md.srcCombo'),
+  }
+  const channelName = (id: string) => sourceNames[id]
+    ?? providers.find(provider => provider.id === id)?.name ?? id
+
   const [filters, setFilters] = useState(initialFilters)
   const [operation, setOperation] = useState<Operation>()
   const [test, setTest] = useState<TestState>()
@@ -51,7 +58,6 @@ export function Models({ summary, host, active }: { summary: Summary; host: Host
     getItemKey: index => models[index].id, rangeExtractor,
   })
   const changeFilters = (patch: Partial<typeof initialFilters>) => {
-    // 使用原生滚动归零，避免动态测量时平滑滚动的目标高度变化。
     if (scrollRef.current) scrollRef.current.scrollTop = 0
     setFilters(previous => ({ ...previous, ...patch }))
     setFocusedId(undefined)
@@ -88,17 +94,17 @@ export function Models({ summary, host, active }: { summary: Summary; host: Host
           await host.refresh()
         } catch (reason) {
           if (!isCurrent()) return
-          const detail = reason instanceof Error ? reason.name === 'TimeoutError' ? '请求超时，请重试。' : reason.message : '请求失败，请重试。'
-          setError(`模型测试已成功，但刷新摘要失败：${detail}`)
+          const detail = reason instanceof Error ? reason.name === 'TimeoutError' ? t('md.opTimeout') : reason.message : t('md.opFailed')
+          setError(t('md.refreshAfterTestErr', { detail }))
         }
       } else {
         await host.refreshModels(kind === 'probe', controller.signal)
         if (!isCurrent()) return
-        setMessage(kind === 'probe' ? '可用性探测已完成' : '模型清单已更新')
+        setMessage(kind === 'probe' ? t('md.probeDone') : t('md.refreshDone'))
       }
     } catch (reason) {
       if (!isCurrent()) return
-      const detail = reason instanceof Error ? reason.name === 'TimeoutError' ? '请求超时，请重试。' : reason.message : '操作失败，请重试。'
+      const detail = reason instanceof Error ? reason.name === 'TimeoutError' ? t('md.opTimeout') : reason.message : t('md.opFailed')
       if (kind === 'test' && model) setTest({ model, state: 'error', error: detail })
       else setError(detail)
     } finally {
@@ -131,7 +137,7 @@ export function Models({ summary, host, active }: { summary: Summary; host: Host
       if (activeRef.current) setMessage(visibility.saved)
       try { await host.refresh() } catch (reason) { if (activeRef.current) host.error(reason as Error) }
     } catch (reason) {
-      if (activeRef.current) setError(reason instanceof Error ? reason.message : '保存失败，请重试。')
+      if (activeRef.current) setError(reason instanceof Error ? reason.message : t('md.opFailed'))
     } finally {
       visibilityPending.current = false
       setVisibilitySaving(false)
@@ -143,47 +149,47 @@ export function Models({ summary, host, active }: { summary: Summary; host: Host
   const routable = summary.catalog.filter(model => model.routable).length
   return <div className="model-browser" data-testid="models-ready">
     <header className="dashboard-heading">
-      <div><div className="heading-eyebrow">WORKSPACE / MODELS</div><h1>模型清单</h1>
-        <p>{number(summary.catalog.length)} 个模型 · {number(routable)} 个可接入</p></div>
+      <div><div className="heading-eyebrow">WORKSPACE / MODELS</div><h1>{t('md.title')}</h1>
+        <p>{t('md.sub', { total: number(summary.catalog.length), routable: number(routable) })}</p></div>
       <div className="actions">
         <Button variant="outline" disabled={!!operation} onClick={() => { void run('refresh') }}>
-          <RefreshCw size={15} className={operation === 'refresh' ? 'spinning' : ''} />{operation === 'refresh' ? '正在刷新' : '刷新清单'}
+          <RefreshCw size={15} className={operation === 'refresh' ? 'spinning' : ''} />{operation === 'refresh' ? t('md.refreshing') : t('md.refresh')}
         </Button>
-        <Button disabled={!!operation || !summary.settings.enabled} title="会向上游发送少量推理请求"
+        <Button disabled={!!operation || !summary.settings.enabled} title={t('md.probeTitle')}
           onClick={() => { void run('probe') }}>
           {operation === 'probe' ? <LoaderCircle size={15} className="spinning" /> : <CircleCheck size={15} />}
-          {operation === 'probe' ? '正在探测' : '探测可用性'}
+          {operation === 'probe' ? t('md.probing') : t('md.probe')}
         </Button>
       </div>
     </header>
     <div className="model-summary">
-      <span><span className={`status-dot ${summary.settings.enabled ? '' : 'paused'}`} />{summary.settings.enabled ? '推理已启用' : '推理已暂停'}</span>
-      <span>清单更新：{summary.catalogSyncedAt ? new Date(summary.catalogSyncedAt).toLocaleString('zh-CN', { hour12: false }) : '尚未刷新'}</span>
-      <span>主动探测和测试会产生推理请求</span>
+      <span><span className={`status-dot ${summary.settings.enabled ? '' : 'paused'}`} />{summary.settings.enabled ? t('md.enabled') : t('md.paused')}</span>
+      <span>{t('md.updatedAt', { time: summary.catalogSyncedAt ? new Date(summary.catalogSyncedAt).toLocaleString(formatLocale(lang), { hour12: false }) : t('md.neverRefreshed') })}</span>
+      <span>{t('md.costNote')}</span>
     </div>
     {error && <div className="channel-error" role="alert"><CircleAlert size={16} /><span>{error}</span>
-      <Button variant="ghost" aria-label="关闭错误提示" title="关闭错误提示" onClick={() => setError('')}><X size={15} /></Button></div>}
+      <Button variant="ghost" aria-label={t('app.close')} title={t('app.close')} onClick={() => setError('')}><X size={15} /></Button></div>}
     {message && <p className="model-feedback" role="status"><Check size={15} />{message}</p>}
     <div className="model-filters">
-      <div className="model-search"><Search size={16} /><Input type="search" aria-label="搜索模型" placeholder="搜索模型名称或 ID…"
+      <div className="model-search"><Search size={16} /><Input type="search" aria-label={t('md.searchAria')} placeholder={t('md.searchPlaceholder')}
         value={filters.search} onChange={event => changeFilters({ search: event.target.value })} /></div>
-      <select aria-label="筛选渠道" value={filters.channel} onChange={event => changeFilters({ channel: event.target.value })}>
-        <option value="all">全部渠道</option>{channels.map(id => <option value={id} key={id}>{channelName(id)}</option>)}
+      <select aria-label={t('md.filterChannel')} value={filters.channel} onChange={event => changeFilters({ channel: event.target.value })}>
+        <option value="all">{t('md.allChannels')}</option>{channels.map(id => <option value={id} key={id}>{channelName(id)}</option>)}
       </select>
-      <select aria-label="筛选模型能力" value={filters.capability} onChange={event => changeFilters({ capability: event.target.value })}>
-        <option value="all">全部能力</option><option value="text">纯文本</option><option value="vision">支持视觉</option><option value="reasoning">支持思考</option>
+      <select aria-label={t('md.filterCap')} value={filters.capability} onChange={event => changeFilters({ capability: event.target.value })}>
+        <option value="all">{t('md.allCaps')}</option><option value="text">{t('md.capText')}</option><option value="vision">{t('md.capVision')}</option><option value="reasoning">{t('md.capReasoning')}</option>
       </select>
-      <select aria-label="筛选可用状态" value={filters.availability} onChange={event => changeFilters({ availability: event.target.value })}>
-        <option value="all">全部状态</option>{Object.entries(availabilityNames).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
+      <select aria-label={t('md.filterAvail')} value={filters.availability} onChange={event => changeFilters({ availability: event.target.value })}>
+        <option value="all">{t('md.allAvail')}</option>{Object.entries(availabilityNames).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
       </select>
     </div>
     <div className="model-list-toolbar">
-      <div className="channel-filters" role="group" aria-label="筛选公开范围">
-        {([['all', '全部模型'], ['routable', '可接入'], ['hidden', '未公开']] as const).map(([id, name]) =>
+      <div className="channel-filters" role="group" aria-label={t('md.filterChannel')}>
+        {([['all', t('md.accessAll')], ['routable', t('md.accessRoutable')], ['hidden', t('md.accessHidden')]] as const).map(([id, name]) =>
           <button key={id} aria-pressed={filters.access === id} onClick={() => changeFilters({ access: id })}>{name}</button>)}
       </div>
-      <span role="status" data-testid="model-result-count">{number(models.length)} / {number(summary.catalog.length)} 个模型</span>
-      {filtered && <Button variant="ghost" onClick={() => changeFilters(initialFilters)}><X size={14} />清空筛选</Button>}
+      <span role="status" data-testid="model-result-count">{t('md.countOf', { shown: number(models.length), total: number(summary.catalog.length) })}</span>
+      {filtered && <Button variant="ghost" onClick={() => changeFilters(initialFilters)}><X size={14} />{t('md.clearFilters')}</Button>}
     </div>
     <div className="model-list-toolbar">
       <label><input type="checkbox" role="switch" checked={summary.settings.hideFreeModels === true}
@@ -191,20 +197,20 @@ export function Models({ summary, host, active }: { summary: Summary; host: Host
       <label><input type="checkbox" role="switch" checked={summary.settings.hideEacModels === true}
         disabled={visibilitySaving} onChange={event => { void saveVisibility({ hideEacModels: event.target.checked }) }} /> {visibility.hideEac}</label>
     </div>
-    {test && <section className={`model-test-result model-test-${test.state}`} aria-label="模型测试结果" aria-live="polite">
+    {test && <section className={`model-test-result model-test-${test.state}`} aria-label={t('md.testDone')} aria-live="polite">
       <div className="model-test-heading"><div><strong>
-        {test.state === 'pending' ? '正在测试' : test.state === 'success' ? '测试完成' : test.state === 'cancelled' ? '测试已取消' : '测试失败'}
+        {test.state === 'pending' ? t('md.testPending') : test.state === 'success' ? t('md.testDone') : test.state === 'cancelled' ? t('md.testCancelled') : t('md.testFailed')}
       </strong><span>{test.model.name}{test.result && ` · ${number(test.result.latencyMs)} ms`}</span></div>
-        {test.state === 'pending' ? <Button variant="outline" onClick={cancel}><Square size={14} />取消测试</Button>
-          : <Button variant="ghost" aria-label="关闭测试结果" title="关闭测试结果" onClick={() => setTest(undefined)}><X size={15} /></Button>}
+        {test.state === 'pending' ? <Button variant="outline" onClick={cancel}><Square size={14} />{t('md.cancelTest')}</Button>
+          : <Button variant="ghost" aria-label={t('md.closeTest')} title={t('md.closeTest')} onClick={() => setTest(undefined)}><X size={15} /></Button>}
       </div>
-      {test.state === 'success' && <pre>{test.result?.text || '请求已完成，上游没有返回可见正文。'}</pre>}
+      {test.state === 'success' && <pre>{test.result?.text || t('md.emptyReply')}</pre>}
       {test.state === 'error' && <p>{test.error}</p>}
     </section>}
-    {models.length ? <div className="model-table" role="table" aria-label="模型清单" aria-rowcount={models.length + 1} aria-colcount={5}>
-      <div className="model-table-header" role="row"><span role="columnheader">模型 / ID</span><span role="columnheader">渠道与能力</span>
-        <span role="columnheader">上下文 / 输出</span><span role="columnheader">可用状态</span><span role="columnheader">操作</span></div>
-      <div ref={scrollRef} className="model-scroll" role="rowgroup" tabIndex={0} aria-label="滚动模型列表" onKeyDown={event => {
+    {models.length ? <div className="model-table" role="table" aria-label={t('md.title')} aria-rowcount={models.length + 1} aria-colcount={5}>
+      <div className="model-table-header" role="row"><span role="columnheader">{t('md.colModel')}</span><span role="columnheader">{t('md.colSource')}</span>
+        <span role="columnheader">{t('md.colLimits')}</span><span role="columnheader">{t('md.colState')}</span><span role="columnheader">{t('md.colActions')}</span></div>
+      <div ref={scrollRef} className="model-scroll" role="rowgroup" tabIndex={0} aria-label={t('md.title')} onKeyDown={event => {
         if (event.target !== event.currentTarget) return
         if (event.key === 'Home' || event.key === 'End') {
           event.preventDefault()
@@ -215,7 +221,7 @@ export function Models({ summary, host, active }: { summary: Summary; host: Host
           {virtual.getVirtualItems().map(item => {
             const model = models[item.index]
             const state = model.availability ?? 'unknown'
-            const disabledReason = !summary.settings.enabled ? '推理服务已暂停' : !model.routable && !model.hiddenByUser ? '模型尚未公开，请检查渠道账号或模型设置' : operation ? '请等待当前操作完成' : ''
+            const disabledReason = !summary.settings.enabled ? t('md.reasonPaused') : !model.routable && !model.hiddenByUser ? t('md.reasonHidden') : operation ? t('md.reasonBusy') : ''
             return <div role="row" aria-rowindex={item.index + 2} key={item.key} data-index={item.index} data-model-id={model.id}
               className="model-table-row" ref={virtual.measureElement} style={{ transform: `translateY(${item.start}px)` }}
               onFocusCapture={() => setFocusedId(model.id)} onBlurCapture={event => {
@@ -223,38 +229,38 @@ export function Models({ summary, host, active }: { summary: Summary; host: Host
               }}>
               <div role="cell" className="model-identity"><strong>{model.name}</strong><code>{model.id}</code></div>
               <div role="cell" className="model-source"><span>{channelName(model.channel)}</span><div className="model-capabilities">
-                <Badge>{model.vision ? '视觉' : '纯文本'}</Badge>{model.reasoning && <Badge tone="blue">思考</Badge>}</div></div>
-              <div role="cell" className="model-limits"><span title={model.contextWindow ? `${model.contextWindow} Token` : undefined}>{capacity(model.contextWindow)} <small>上下文</small></span>
-                <span title={model.maxOutput ? `${model.maxOutput} Token` : undefined}>{capacity(model.maxOutput)} <small>输出</small></span></div>
+                <Badge>{model.vision ? t('md.badgeVision') : t('md.badgeText')}</Badge>{model.reasoning && <Badge tone="blue">{t('md.badgeReasoning')}</Badge>}</div></div>
+              <div role="cell" className="model-limits"><span title={model.contextWindow ? `${model.contextWindow} Token` : undefined}>{capacity(model.contextWindow)} <small>{t('md.contextLabel')}</small></span>
+                <span title={model.maxOutput ? `${model.maxOutput} Token` : undefined}>{capacity(model.maxOutput)} <small>{t('md.outputLabel')}</small></span></div>
               <div role="cell" className="model-state"><Badge tone={state === 'available' ? 'success' : ['unavailable', 'throttled', 'region-blocked'].includes(state) ? 'warning' : 'neutral'}>
-                {availabilityNames[state] ?? '未知状态'}</Badge>{!model.routable && <small>{model.hiddenByUser ? visibility.hidden : '未公开'}</small>}
-                {model.ttftMs != null && <small>首响应 {number(model.ttftMs)} ms</small>}</div>
+                {availabilityNames[state] ?? t('md.availFallback')}</Badge>{!model.routable && <small>{model.hiddenByUser ? visibility.hidden : t('md.notPublic')}</small>}
+                {model.ttftMs != null && <small>{t('md.ttft', { ms: number(model.ttftMs) })}</small>}</div>
               <div role="cell" className="model-row-actions">
                 {['anonymous', 'kilo', 'eac', 'aggregate', 'combo'].includes(model.channel) && <Button variant="ghost"
                   disabled={visibilitySaving || model.hiddenByGroup === true}
                   title={model.hiddenByGroup ? visibility.groupHidden : model.hiddenByUser ? visibility.show : visibility.hide}
-                  aria-label={`${model.hiddenByUser ? visibility.show : visibility.hide}：${model.id}`}
+                  aria-label={`${model.hiddenByUser ? visibility.show : visibility.hide}: ${model.id}`}
                   onClick={() => { const ids = summary.settings.hiddenModelIds ?? []; void saveVisibility({
                     hiddenModelIds: ids.includes(model.id) ? ids.filter(id => id !== model.id) : [...ids, model.id],
                   }) }}>{model.hiddenByUser ? <Eye size={16} /> : <EyeOff size={16} />}</Button>}
-                <Button variant="ghost" title={`复制 ${model.id}`} aria-label={`复制模型 ID：${model.id}`} onClick={() => copyModelId(model)}
+                <Button variant="ghost" title={t('md.copyId', { id: model.id })} aria-label={t('md.copyId', { id: model.id })} onClick={() => copyModelId(model)}
                   className={copied === model.id ? 'md-copy-done' : ''}>
                   {copied === model.id ? <Check size={16} /> : <Copy size={16} />}
                 </Button>
-                <Button variant="outline" disabled={!!disabledReason} title={disabledReason || `测试 ${model.name}，会产生推理请求`}
-                  aria-label={`测试模型：${model.id}`} onClick={() => { void run('test', model) }}
+                <Button variant="outline" disabled={!!disabledReason} title={disabledReason || t('md.testModel', { id: model.name })}
+                  aria-label={t('md.testModel', { id: model.id })} onClick={() => { void run('test', model) }}
                   className={operation === 'test' && test?.model.id === model.id ? 'md-testing' : ''}>
-                  {operation === 'test' && test?.model.id === model.id ? <LoaderCircle size={14} className="spinning" /> : <Play size={14} />}测试
+                  {operation === 'test' && test?.model.id === model.id ? <LoaderCircle size={14} className="spinning" /> : <Play size={14} />}{t('md.testBtn')}
                 </Button>
               </div>
             </div>
           })}
         </div>
       </div>
-    </div> : <div className="model-empty"><Boxes size={28} /><h2>{summary.catalog.length ? '没有匹配的模型' : '模型清单为空'}</h2>
-      <p>{summary.catalog.length ? '调整搜索条件或清空筛选。' : '刷新清单后重试，或检查渠道连接。'}</p>
-      {filtered && <Button variant="outline" onClick={() => changeFilters(initialFilters)}><SlidersHorizontal size={15} />清空筛选</Button>}
+    </div> : <div className="model-empty"><Boxes size={28} /><h2>{summary.catalog.length ? t('md.emptyMatch') : t('md.emptyCatalog')}</h2>
+      <p>{summary.catalog.length ? t('md.emptyMatchSub') : t('md.emptyCatalogSub')}</p>
+      {filtered && <Button variant="outline" onClick={() => changeFilters(initialFilters)}><SlidersHorizontal size={15} />{t('md.clearFilters')}</Button>}
     </div>}
-    <p className="footnote">清单收录不代表实时可用。Kilo 免费池可能记录提示词，请勿发送敏感内容。</p>
+    <p className="footnote">{t('md.footnote')}</p>
   </div>
 }

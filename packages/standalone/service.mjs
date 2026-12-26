@@ -4,6 +4,7 @@ import path from 'node:path'
 import net from 'node:net'
 import crypto from 'node:crypto'
 import { createModelRuntime, createRuntimeStores } from '../../src/core/runtime.js'
+import { optimizeConfig } from '../../src/settings-surface.js'
 import { generateKey, rankLanAddresses, startForwardServer, startLanRelay } from '../../src/forward.js'
 import { isLoopbackHost } from '../../src/trust.js'
 import { createManagement } from './management.mjs'
@@ -183,6 +184,7 @@ export async function startStandalone({
               key: stores.settings.get().forwardKey,
             }),
             complete: runtime.complete, modelRows: runtime.publicModelRows,
+            optimize: () => optimizeConfig(stores.settings.get().localOptimize),
           })
         }
         const targetPort = relayTarget?.port ?? listener.port
@@ -249,6 +251,7 @@ export async function startStandalone({
       get catalog() { return [...core.catalog, ...channels.publicModelRows().map(row => ({ ...row, contextWindow: row.context_window, maxOutput: row.max_tokens }))] },
       state: () => ({ ...core.state(), catalog: [...core.catalog, ...channels.publicModelRows()] }),
       publicModelRows: () => [...core.publicModelRows(), ...channels.publicModelRows()],
+      syncAggregateCatalog: () => core.syncAggregateCatalog(),
       complete: (request, onChunk) => channels.handles(request.model) ? channels.complete(request, onChunk) : core.complete(request, onChunk),
       async refreshCatalog(options) {
         if (stopped) return
@@ -262,7 +265,10 @@ export async function startStandalone({
         baseUrl: `http://${host === '::1' ? '[::1]' : host}:${listener?.port ?? requestedPort}`,
         automaticRefresh: refresh,
         networkMode: process.env.OFM_TEST_UPSTREAM ? 'fixture' : 'live',
-        capabilities: { anonymous: true, kilo: true, eac: true, accountChannels: true, webUi: true, lan: true },
+        capabilities: {
+          anonymous: true, kilo: true, eac: true, accountChannels: true, webUi: true, lan: true,
+          aggregate: true, combos: true, tokenSaver: true, localOptimize: true,
+        },
         lan: lanState(),
       }),
       onSettingsChanged: async () => {
@@ -274,9 +280,13 @@ export async function startStandalone({
       config: () => ({ host, port: requestedPort, enabled: settings.get().enabled !== false, key: settings.get().forwardKey }),
       complete: runtime.complete,
       modelRows: runtime.publicModelRows,
+      optimize: () => optimizeConfig(settings.get().localOptimize),
       health: () => ({
         ok: true, service: PRODUCT, product: 'standalone', version: VERSION,
-        capabilities: { anonymous: true, kilo: true, eac: true, accountChannels: true, webUi: true },
+        capabilities: {
+          anonymous: true, kilo: true, eac: true, accountChannels: true, webUi: true,
+          aggregate: true, combos: true, tokenSaver: true, localOptimize: true,
+        },
       }),
       handleRequest: management.handleRequest,
       log: message => logger.warn?.(`our-free-model standalone: ${message}`),

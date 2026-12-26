@@ -8,6 +8,7 @@ import { settingsDraft, settingsChanged, syncSettings, validateSettingsDraft } f
 import { verifySettingsHost } from './standalone-settings-host-test.mjs'
 import { verifyModelOperation } from './standalone-model-operation-test.mjs'
 import { verifyChannelFilters } from './standalone-channel-filter-test.mjs'
+import { MESSAGES } from '../packages/standalone/frontend/i18n.mjs'
 import { spawnSync } from 'node:child_process'
 
 const web = new URL('../packages/standalone/web/', import.meta.url)
@@ -66,6 +67,8 @@ assert.ok(!html.includes('channels-'), '渠道不应在登录首屏预加载')
 assert.ok(!html.includes('models-'), '模型页面不应在登录首屏预加载')
 assert.ok(!html.includes('usage-'), '用量页面不应在登录首屏预加载')
 assert.ok(!html.includes('settings-'), '设置页面不应在登录首屏预加载')
+assert.ok(!html.includes('providers-'), '聚合渠道页面不应在登录首屏预加载')
+assert.ok(!html.includes('routing-'), '路由与优化页面不应在登录首屏预加载')
 assert.ok(!html.includes('app.tsx'), '只提供编译后的资源')
 assert.ok(!fs.existsSync(new URL('channels.js', web)), '不同时携带第二份 React 渠道包')
 const app = fs.readFileSync(new URL('app.js', web), 'utf8')
@@ -78,6 +81,17 @@ const usageChunk = assets.find(name => name.startsWith('usage-'))
 assert.ok(usageChunk && app.includes(usageChunk), '入口必须按需导入用量页面')
 const settingsChunk = assets.find(name => name.startsWith('settings-'))
 assert.ok(settingsChunk && app.includes(settingsChunk), '入口必须按需导入服务设置')
+const providersChunk = assets.find(name => name.startsWith('providers-'))
+assert.ok(providersChunk && app.includes(providersChunk), '入口必须按需导入聚合渠道页面')
+const routingChunk = assets.find(name => name.startsWith('routing-'))
+assert.ok(routingChunk && app.includes(routingChunk), '入口必须按需导入路由与优化页面')
+const zhKeys = Object.keys(MESSAGES.zh).sort()
+const enKeys = Object.keys(MESSAGES.en).sort()
+assert.deepEqual(zhKeys, enKeys, '独立端中英文 i18n 键集合必须完全一致')
+for (const key of zhKeys) {
+  assert.ok(typeof MESSAGES.zh[key] === 'string' && MESSAGES.zh[key].trim().length > 0, `zh key empty: ${key}`)
+  assert.ok(typeof MESSAGES.en[key] === 'string' && MESSAGES.en[key].trim().length > 0, `en key empty: ${key}`)
+}
 for (const [_, name] of html.matchAll(/(?:src|href)="\/assets\/([^"]+)"/g)) {
   assert.ok(assets.includes(name), `HTML 资源未登记：${name}`)
 }
