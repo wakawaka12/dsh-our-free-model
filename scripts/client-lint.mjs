@@ -58,7 +58,7 @@ if (record === undefined) {
     if (typeof exports.apply !== 'function') problems.push('exports.apply is missing')
     if (!Array.isArray(exports.inject)) problems.push('exports.inject is missing')
     else for (const service of exports.inject) {
-      if (service !== 'slots' && service !== 'locale') problems.push(`unexpected injected service "${service}"`)
+      if (service !== 'slots' && service !== 'locale' && service !== 'connection') problems.push(`unexpected injected service "${service}"`)
     }
   }
 }
