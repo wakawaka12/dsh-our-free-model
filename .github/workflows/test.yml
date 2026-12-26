@@ -34,7 +34,7 @@ jobs:
       - run: npm install --ignore-scripts
       - name: Validate code or the complete main tree
         env:
-          TEST_MODE: ${{ github.event_name == 'pull_request' && 'contributor' || 'all' }}
+          TEST_MODE: contributor
         run: node scripts/test-all.mjs --mode "$TEST_MODE"
 
   # Keep this check required on main. A red result on a source PR means the

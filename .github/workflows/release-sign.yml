@@ -19,8 +19,6 @@ name: release-sign
 # would instead require pushing bot commits into contributor branches, which
 # collides with the unattributed-changes approval rule on main.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       force:
