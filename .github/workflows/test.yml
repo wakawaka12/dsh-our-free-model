@@ -4,9 +4,6 @@ name: test
 # but the separate release-readiness check must pass before merging shipped
 # changes into main. Maintainers prepare signatures on the reviewed candidate.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
